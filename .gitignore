@@ -1,0 +1,25 @@
+# Python bytecode & test caches
+__pycache__/
+*.py[cod]
+*.class
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments & secrets
+.venv/
+venv/
+env/
+.env
+
+# Dataset images (regenerated deterministically via prepare_data.py)
+data/images/
+
+# Archives, logs & OS/Editor artifacts
+*.zip
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

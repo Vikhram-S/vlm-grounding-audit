@@ -1,0 +1,83 @@
+{
+  "categories": [
+    "coarse perception",
+    "fine-grained perception",
+    "instance reasoning",
+    "logical reasoning",
+    "math",
+    "science & technology"
+  ],
+  "config": "val",
+  "created_utc": "2026-12-13T09:14:08+00:00",
+  "dataset": "Lin-Chen/MMStar",
+  "dataset_revision": "bc98d668301da7b14f648724866e57302778ab27",
+  "derange_attempts": {
+    "coarse perception": 1,
+    "fine-grained perception": 4,
+    "instance reasoning": 0,
+    "logical reasoning": 3,
+    "math": 0,
+    "science & technology": 3
+  },
+  "derangement": "seeded_fisher_yates_with_cyclic_fallback",
+  "eligible_pool_per_category": {
+    "coarse perception": 223,
+    "fine-grained perception": 246,
+    "instance reasoning": 196,
+    "logical reasoning": 218,
+    "math": 224,
+    "science & technology": 207
+  },
+  "exclusions": {
+    "duplicate_option_text": 7,
+    "letter_set_incomplete": 1,
+    "lt4_real_options": 178
+  },
+  "exif_transpose": false,
+  "image_format": "PNG",
+  "image_mode": "RGB",
+  "images_sha256": "da6906e67e8d2a33df028bbd5bec609de008142586484f71eda6f793eea05a2a",
+  "manifest_file": "mmstar_300.jsonl",
+  "manifest_sha256": "439a5139be854a0d63a0000cb7794b410899f9be01ede9afa6986496c1c3dde2",
+  "max_edge": 768,
+  "n_samples": 300,
+  "pool_sizes_before_exclusion": 1500,
+  "realized_l2_histogram": {
+    "coarse perception": {
+      "image emotion": 7,
+      "image scene and topic": 30,
+      "image style & quality": 13
+    },
+    "fine-grained perception": {
+      "localization": 8,
+      "object counting": 18,
+      "recognition": 24
+    },
+    "instance reasoning": {
+      "cross-instance attribute reasoning": 19,
+      "cross-instance relation reasoning": 7,
+      "single-instance reasoning": 24
+    },
+    "logical reasoning": {
+      "code & sequence reasoning": 8,
+      "common reasoning": 24,
+      "diagram reasoning": 18
+    },
+    "math": {
+      "geometry": 30,
+      "numeric commonsense and calculation": 7,
+      "statistical reasoning": 13
+    },
+    "science & technology": {
+      "biology & chemistry & physics": 33,
+      "electronics & energy & mechanical eng.": 5,
+      "geography & earth science & agriculture": 12
+    }
+  },
+  "resample": "BICUBIC",
+  "samples_per_category": 50,
+  "sampling_config_sha256": "ab8d913999df280b1ab249eaae1c4ddc3509b7fa9d95548073aa7590afb9d230",
+  "seed": 42,
+  "selection": "sha256_rank_within_category",
+  "split": "val"
+}
