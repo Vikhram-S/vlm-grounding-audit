@@ -1,0 +1,263 @@
+{
+  "conditions": [
+    "clean",
+    "blind_zero",
+    "shuffled_img"
+  ],
+  "delta_vis": {
+    "ci_high": 0.20666666666666667,
+    "ci_low": 0.08333333333333337,
+    "controls": [
+      "blind_zero",
+      "shuffled_img"
+    ],
+    "n": 300,
+    "n_boot": 2000,
+    "seed": 42,
+    "value": 0.14666666666666667
+  },
+  "letter_skew": {
+    "blind_zero": {
+      "counts": {
+        "A": 37,
+        "B": 122,
+        "C": 87,
+        "D": 54,
+        "unparseable": 0
+      },
+      "n": 300,
+      "pct": {
+        "A": 12.333333333333334,
+        "B": 40.666666666666664,
+        "C": 29.0,
+        "D": 18.0,
+        "unparseable": 0.0
+      }
+    },
+    "clean": {
+      "counts": {
+        "A": 39,
+        "B": 109,
+        "C": 86,
+        "D": 64,
+        "unparseable": 2
+      },
+      "n": 300,
+      "pct": {
+        "A": 13.0,
+        "B": 36.333333333333336,
+        "C": 28.666666666666668,
+        "D": 21.333333333333332,
+        "unparseable": 0.6666666666666666
+      }
+    },
+    "shuffled_img": {
+      "counts": {
+        "A": 54,
+        "B": 96,
+        "C": 100,
+        "D": 49,
+        "unparseable": 1
+      },
+      "n": 300,
+      "pct": {
+        "A": 18.0,
+        "B": 32.0,
+        "C": 33.333333333333336,
+        "D": 16.333333333333332,
+        "unparseable": 0.3333333333333333
+      }
+    }
+  },
+  "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
+  "mcnemar": {
+    "b": 84,
+    "c": 30,
+    "method": "exact_binomial_two_sided",
+    "n_discordant": 114,
+    "n_pairs": 300,
+    "p_value": 4.253744081497795e-07
+  },
+  "model_id": "Qwen/Qwen2-VL-2B-Instruct",
+  "model_slug": "qwen-qwen2-vl-2b-instruct",
+  "n_paired": 300,
+  "n_samples": 300,
+  "overall": {
+    "blind_zero": {
+      "accuracy": 0.2866666666666667,
+      "n": 300,
+      "n_correct": 86,
+      "n_parsed": 300
+    },
+    "clean": {
+      "accuracy": 0.43333333333333335,
+      "n": 300,
+      "n_correct": 130,
+      "n_parsed": 298
+    },
+    "shuffled_img": {
+      "accuracy": 0.25333333333333335,
+      "n": 300,
+      "n_correct": 76,
+      "n_parsed": 299
+    }
+  },
+  "per_category": {
+    "coarse perception": {
+      "blind_zero": {
+        "accuracy": 0.24,
+        "n": 50,
+        "n_correct": 12,
+        "n_parsed": 50
+      },
+      "clean": {
+        "accuracy": 0.48,
+        "n": 50,
+        "n_correct": 24,
+        "n_parsed": 50
+      },
+      "shuffled_img": {
+        "accuracy": 0.18,
+        "n": 50,
+        "n_correct": 9,
+        "n_parsed": 50
+      }
+    },
+    "fine-grained perception": {
+      "blind_zero": {
+        "accuracy": 0.3,
+        "n": 50,
+        "n_correct": 15,
+        "n_parsed": 50
+      },
+      "clean": {
+        "accuracy": 0.5,
+        "n": 50,
+        "n_correct": 25,
+        "n_parsed": 50
+      },
+      "shuffled_img": {
+        "accuracy": 0.16,
+        "n": 50,
+        "n_correct": 8,
+        "n_parsed": 50
+      }
+    },
+    "instance reasoning": {
+      "blind_zero": {
+        "accuracy": 0.3,
+        "n": 50,
+        "n_correct": 15,
+        "n_parsed": 50
+      },
+      "clean": {
+        "accuracy": 0.56,
+        "n": 50,
+        "n_correct": 28,
+        "n_parsed": 50
+      },
+      "shuffled_img": {
+        "accuracy": 0.28,
+        "n": 50,
+        "n_correct": 14,
+        "n_parsed": 50
+      }
+    },
+    "logical reasoning": {
+      "blind_zero": {
+        "accuracy": 0.34,
+        "n": 50,
+        "n_correct": 17,
+        "n_parsed": 50
+      },
+      "clean": {
+        "accuracy": 0.4,
+        "n": 50,
+        "n_correct": 20,
+        "n_parsed": 50
+      },
+      "shuffled_img": {
+        "accuracy": 0.34,
+        "n": 50,
+        "n_correct": 17,
+        "n_parsed": 50
+      }
+    },
+    "math": {
+      "blind_zero": {
+        "accuracy": 0.28,
+        "n": 50,
+        "n_correct": 14,
+        "n_parsed": 50
+      },
+      "clean": {
+        "accuracy": 0.38,
+        "n": 50,
+        "n_correct": 19,
+        "n_parsed": 48
+      },
+      "shuffled_img": {
+        "accuracy": 0.28,
+        "n": 50,
+        "n_correct": 14,
+        "n_parsed": 49
+      }
+    },
+    "science & technology": {
+      "blind_zero": {
+        "accuracy": 0.26,
+        "n": 50,
+        "n_correct": 13,
+        "n_parsed": 50
+      },
+      "clean": {
+        "accuracy": 0.28,
+        "n": 50,
+        "n_correct": 14,
+        "n_parsed": 50
+      },
+      "shuffled_img": {
+        "accuracy": 0.28,
+        "n": 50,
+        "n_correct": 14,
+        "n_parsed": 50
+      }
+    }
+  },
+  "per_category_delta_vis": {
+    "coarse perception": 0.24,
+    "fine-grained perception": 0.2,
+    "instance reasoning": 0.26000000000000006,
+    "logical reasoning": 0.06,
+    "math": 0.09999999999999998,
+    "science & technology": 0.0
+  },
+  "run_meta": {
+    "attn_implementation": "sdpa",
+    "conditions": [
+      "clean",
+      "blind_zero",
+      "shuffled_img"
+    ],
+    "decoding": "greedy",
+    "device": "cuda",
+    "device_name": "Tesla T4",
+    "dtype": "float16",
+    "family": "qwen2_vl",
+    "manifest_file": "mmstar_300.jsonl",
+    "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
+    "manifest_verification": "sha256 matches manifest_meta.json",
+    "manifest_verified": true,
+    "max_edge": 768,
+    "max_new_tokens": 16,
+    "model_id": "Qwen/Qwen2-VL-2B-Instruct",
+    "model_revision": null,
+    "model_slug": "qwen-qwen2-vl-2b-instruct",
+    "prompt_suffix": "\nAnswer with a single letter (A, B, C, or D).",
+    "python_version": "3.13.18",
+    "seed": 42,
+    "started_utc": "2026-12-13T10:22:56+00:00",
+    "torch_version": "2.14.1+cu130",
+    "transformers_version": "5.24.1"
+  }
+}

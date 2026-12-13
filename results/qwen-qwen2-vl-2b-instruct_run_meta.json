@@ -1,0 +1,28 @@
+{
+  "attn_implementation": "sdpa",
+  "conditions": [
+    "clean",
+    "blind_zero",
+    "shuffled_img"
+  ],
+  "decoding": "greedy",
+  "device": "cuda",
+  "device_name": "Tesla T4",
+  "dtype": "float16",
+  "family": "qwen2_vl",
+  "manifest_file": "mmstar_300.jsonl",
+  "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
+  "manifest_verification": "sha256 matches manifest_meta.json",
+  "manifest_verified": true,
+  "max_edge": 768,
+  "max_new_tokens": 16,
+  "model_id": "Qwen/Qwen2-VL-2B-Instruct",
+  "model_revision": null,
+  "model_slug": "qwen-qwen2-vl-2b-instruct",
+  "prompt_suffix": "\nAnswer with a single letter (A, B, C, or D).",
+  "python_version": "3.13.18",
+  "seed": 42,
+  "started_utc": "2026-12-13T10:22:56+00:00",
+  "torch_version": "2.14.1+cu130",
+  "transformers_version": "5.24.1"
+}
