@@ -140,7 +140,7 @@ Before inference, every image’s pixels are checked against the committed manif
 - MMStar (Chen et al., 2024) provides the vision-indispensable items used here.
 - Liu et al. (ECCV 2024) describe text inertia: outputs that barely change when the image is removed.
 - Rahmanzadehgervi et al. (ACCV 2024) show that VLMs can fail on simple visual tasks.
-- [ExplainableVLM-Rad](https://vikhram-s.github.io/files/Vikhram_S_Thesis_ExplainableVLM-Rad.pdf), my undergraduate thesis, used blank-image substitution on radiology reports.
+- [ExplainableVLM-Rad](https://vikhram-s.github.io/files/Vikhram_S_Thesis_ExplainableVLM-Rad.pdf), my undergraduate thesis, documents a report generator whose decoder could not use the image.
 
 ## Citation
 
