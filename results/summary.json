@@ -1,7 +1,9 @@
 {
   "bootstrap_seed": 42,
-  "generated_utc": "2026-12-13T15:00:00+00:00",
-  "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
+  "dataset_revision": "bc98d668301da7b14f648724866e57302778ab27",
+  "generated_utc": "2026-12-14T06:28:15+00:00",
+  "manifest_file": "mmstar_300.jsonl",
+  "manifest_sha256": "439a5139be854a0d63a0000cb7794b410899f9be01ede9afa6986496c1c3dde2",
   "models": {
     "huggingfacetb-smolvlm-instruct": {
       "conditions": [
@@ -74,7 +76,7 @@
           }
         }
       },
-      "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
+      "manifest_sha256": "439a5139be854a0d63a0000cb7794b410899f9be01ede9afa6986496c1c3dde2",
       "mcnemar": {
         "b": 87,
         "c": 29,
@@ -82,6 +84,15 @@
         "n_discordant": 116,
         "n_pairs": 300,
         "p_value": 6.471530404742242e-08
+      },
+      "mcnemar_blind_vs_shuffled": {
+        "b": 42,
+        "c": 25,
+        "comparison": "blind_zero_vs_shuffled_img",
+        "method": "exact_binomial_two_sided",
+        "n_discordant": 67,
+        "n_pairs": 300,
+        "p_value": 0.049800114294728665
       },
       "model_id": "HuggingFaceTB/SmolVLM-Instruct",
       "model_slug": "huggingfacetb-smolvlm-instruct",
@@ -244,26 +255,50 @@
           "blind_zero",
           "shuffled_img"
         ],
+        "cuda_capability": "7.5",
+        "dataset_revision": "bc98d668301da7b14f648724866e57302778ab27",
         "decoding": "greedy",
         "device": "cuda",
         "device_name": "Tesla T4",
         "dtype": "float16",
         "family": "smolvlm",
+        "gpu_memory_gb": 15.6,
         "manifest_file": "mmstar_300.jsonl",
-        "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
-        "manifest_verification": "sha256 matches manifest_meta.json",
+        "manifest_sha256": "439a5139be854a0d63a0000cb7794b410899f9be01ede9afa6986496c1c3dde2",
+        "manifest_verification": "manifest and stimulus digests match manifest_meta.json",
         "manifest_verified": true,
         "max_edge": 768,
         "max_new_tokens": 16,
         "model_id": "HuggingFaceTB/SmolVLM-Instruct",
-        "model_revision": null,
+        "model_revision": "bb436dc36521da6d8cf80a8fdeb12e6b2e323f81",
+        "model_revision_hub": "resolved",
+        "model_revision_requested": "bb436dc36521da6d8cf80a8fdeb12e6b2e323f81",
+        "model_revision_source": "pinned",
         "model_slug": "huggingfacetb-smolvlm-instruct",
+        "package_versions": {
+          "accelerate": "1.13.0",
+          "datasets": "4.8.5",
+          "huggingface_hub": "1.33.0",
+          "numpy": "2.4.4",
+          "pillow": "12.2.0",
+          "scipy": "1.17.1",
+          "torch": "2.14.1+cu130",
+          "transformers": "5.24.1"
+        },
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
         "prompt_suffix": "\nAnswer with a single letter (A, B, C, or D).",
         "python_version": "3.13.18",
         "seed": 42,
-        "started_utc": "2026-12-13T10:27:38+00:00",
+        "started_utc": "2026-12-14T06:20:27+00:00",
+        "stimulus_sha256": "fcfcb04744e2d3b790b1eb6fcdc94373a29457b25c1d4cf50ff1a085dda8e4c5",
         "torch_version": "2.14.1+cu130",
         "transformers_version": "5.24.1"
+      },
+      "stimulus_sha256": "fcfcb04744e2d3b790b1eb6fcdc94373a29457b25c1d4cf50ff1a085dda8e4c5",
+      "verification": {
+        "images_verified": 600,
+        "manifest_sha256_verified": true,
+        "stimulus_sha256_verified": true
       }
     },
     "qwen-qwen2-vl-2b-instruct": {
@@ -337,7 +372,7 @@
           }
         }
       },
-      "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
+      "manifest_sha256": "439a5139be854a0d63a0000cb7794b410899f9be01ede9afa6986496c1c3dde2",
       "mcnemar": {
         "b": 84,
         "c": 30,
@@ -345,6 +380,15 @@
         "n_discordant": 114,
         "n_pairs": 300,
         "p_value": 4.253744081497795e-07
+      },
+      "mcnemar_blind_vs_shuffled": {
+        "b": 43,
+        "c": 33,
+        "comparison": "blind_zero_vs_shuffled_img",
+        "method": "exact_binomial_two_sided",
+        "n_discordant": 76,
+        "n_pairs": 300,
+        "p_value": 0.3018724904870077
       },
       "model_id": "Qwen/Qwen2-VL-2B-Instruct",
       "model_slug": "qwen-qwen2-vl-2b-instruct",
@@ -507,28 +551,59 @@
           "blind_zero",
           "shuffled_img"
         ],
+        "cuda_capability": "7.5",
+        "dataset_revision": "bc98d668301da7b14f648724866e57302778ab27",
         "decoding": "greedy",
         "device": "cuda",
         "device_name": "Tesla T4",
         "dtype": "float16",
         "family": "qwen2_vl",
+        "gpu_memory_gb": 15.6,
         "manifest_file": "mmstar_300.jsonl",
-        "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
-        "manifest_verification": "sha256 matches manifest_meta.json",
+        "manifest_sha256": "439a5139be854a0d63a0000cb7794b410899f9be01ede9afa6986496c1c3dde2",
+        "manifest_verification": "manifest and stimulus digests match manifest_meta.json",
         "manifest_verified": true,
         "max_edge": 768,
         "max_new_tokens": 16,
         "model_id": "Qwen/Qwen2-VL-2B-Instruct",
-        "model_revision": null,
+        "model_revision": "1860c46f12b7449d0f5b426a7474ab715342bc65",
+        "model_revision_hub": "resolved",
+        "model_revision_requested": "1860c46f12b7449d0f5b426a7474ab715342bc65",
+        "model_revision_source": "pinned",
         "model_slug": "qwen-qwen2-vl-2b-instruct",
+        "package_versions": {
+          "accelerate": "1.13.0",
+          "datasets": "4.8.5",
+          "huggingface_hub": "1.33.0",
+          "numpy": "2.4.4",
+          "pillow": "12.2.0",
+          "scipy": "1.17.1",
+          "torch": "2.14.1+cu130",
+          "transformers": "5.24.1"
+        },
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
         "prompt_suffix": "\nAnswer with a single letter (A, B, C, or D).",
         "python_version": "3.13.18",
         "seed": 42,
-        "started_utc": "2026-12-13T10:22:56+00:00",
+        "started_utc": "2026-12-14T06:14:25+00:00",
+        "stimulus_sha256": "fcfcb04744e2d3b790b1eb6fcdc94373a29457b25c1d4cf50ff1a085dda8e4c5",
         "torch_version": "2.14.1+cu130",
         "transformers_version": "5.24.1"
+      },
+      "stimulus_sha256": "fcfcb04744e2d3b790b1eb6fcdc94373a29457b25c1d4cf50ff1a085dda8e4c5",
+      "verification": {
+        "images_verified": 600,
+        "manifest_sha256_verified": true,
+        "stimulus_sha256_verified": true
       }
     }
   },
-  "n_boot": 2000
+  "n_boot": 2000,
+  "stimulus_sha256": "fcfcb04744e2d3b790b1eb6fcdc94373a29457b25c1d4cf50ff1a085dda8e4c5",
+  "verification": {
+    "images_verified": 600,
+    "manifest_sha256_verified": true,
+    "n_manifest_records": 300,
+    "stimulus_sha256_verified": true
+  }
 }

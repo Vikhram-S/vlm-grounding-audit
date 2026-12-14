@@ -23,3 +23,6 @@ data/images/
 Thumbs.db
 .vscode/
 .idea/
+
+# Dataset images (regenerated deterministically via prepare_data.py)
+data/images/
