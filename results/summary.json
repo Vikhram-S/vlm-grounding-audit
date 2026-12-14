@@ -1,6 +1,6 @@
 {
   "bootstrap_seed": 42,
-  "generated_utc": "2026-12-13T10:34:13+00:00",
+  "generated_utc": "2026-12-13T15:00:00+00:00",
   "manifest_sha256": "2bb53be845fa05f37a277202f25a330ab2f2a6d7354e50af5d39d09dd62fe1ba",
   "models": {
     "huggingfacetb-smolvlm-instruct": {

@@ -216,6 +216,23 @@ def test_derangement_impossible_case_raises() -> None:
         pdat.build_derangement(group, seed=42)
 
 
+def test_load_done_keys_repairs_only_the_torn_tail(tmp_path: Path) -> None:
+    path = tmp_path / "pred.jsonl"
+    path.write_bytes(
+        b'{"sample_id": "s0", "condition": "clean"}\n{"sample_id": "s1", "con'
+    )
+    assert audit.load_done_keys(path) == {("s0", "clean")}
+    assert path.read_bytes().endswith(b"\n")
+
+    path.write_text(
+        '{"sample_id": "s0", "condition": "clean"}\n{not json}\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(SystemExit, match="malformed JSON"):
+        audit.load_done_keys(path)
+
+
 def test_selection_is_balanced_and_deterministic() -> None:
     pools = {
         category: [
@@ -444,12 +461,14 @@ def test_verify_manifest_accepts_matching_hash(tmp_path: Path) -> None:
     meta = {
         "manifest_file": path.name,
         "manifest_sha256": _digest(path),
+        "stimulus_sha256": pdat.stimulus_digest(MANIFEST_LINES),
     }
     (tmp_path / "manifest_meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
     status = audit.verify_manifest(path)
     assert status["verified"] is True
     assert status["sha256"] == _digest(path)
+    assert status["stimulus_sha256"] == pdat.stimulus_digest(MANIFEST_LINES)
 
 
 def test_verify_manifest_rejects_tampered_bytes(tmp_path: Path) -> None:
@@ -473,6 +492,29 @@ def test_verify_manifest_never_silently_passes(tmp_path: Path) -> None:
     status = audit.verify_manifest(path)
     assert status["verified"] is False
     assert "not found" in status["reason"]
+
+
+def test_verify_manifest_requires_a_stimulus_digest(tmp_path: Path) -> None:
+    path = _write_manifest(tmp_path, {})
+    meta = {"manifest_file": path.name, "manifest_sha256": _digest(path)}
+    (tmp_path / "manifest_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    status = audit.verify_manifest(path)
+    assert status["verified"] is False
+    assert "stimulus_sha256" in status["reason"]
+
+
+def test_verify_manifest_rejects_stimulus_digest_tamper(tmp_path: Path) -> None:
+    path = _write_manifest(tmp_path, {})
+    meta = {
+        "manifest_file": path.name,
+        "manifest_sha256": _digest(path),
+        "stimulus_sha256": "0" * 64,
+    }
+    (tmp_path / "manifest_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="stimulus digest mismatch"):
+        audit.verify_manifest(path)
 
 
 def test_verify_manifest_rejects_mismatched_metadata(tmp_path: Path) -> None:
@@ -499,6 +541,384 @@ def test_load_manifest_rejects_missing_and_empty(tmp_path: Path) -> None:
     empty.write_text("\n\n", encoding="utf-8")
     with pytest.raises(ValueError, match="empty"):
         audit.load_manifest(empty)
+
+
+# --------------------------------------------------------------------------- #
+# Stimulus digest and fail-closed reporting
+# --------------------------------------------------------------------------- #
+def _write_stimulus(tmp_path: Path, n: int = 4) -> tuple[Path, list[dict]]:
+    """Materialise a tiny but complete stimulus set (manifest + meta + PNGs)."""
+    from PIL import Image
+
+    data = tmp_path / "data"
+    images = data / "images"
+    images.mkdir(parents=True)
+
+    records: list[dict] = []
+    for i in range(n):
+        index = 100 + i
+        image = Image.new("RGB", (8, 6), (10 + 20 * i, 5, 7))
+        relative = f"images/{index:04d}.png"
+        path = data / relative
+        image.save(path, format="PNG", optimize=False)
+        records.append(
+            {
+                "sample_id": f"mmstar:{index:04d}",
+                "index": index,
+                "category": "math",
+                "l2_category": "geometry",
+                "source": "unit-test",
+                "question_raw": "Q?\nOptions: A: a, B: b, C: c, D: d",
+                "question_stem": "Q?",
+                "options": {"A": "a", "B": "b", "C": "c", "D": "d"},
+                "gold": "A",
+                "option_format": "inline",
+                "image_path": relative,
+                "image_sha256": _digest(path),
+                "pixel_sha256": pdat.pixel_sha256(image),
+                "image_size": list(image.size),
+                "orig_image_size": list(image.size),
+                "orig_image_mode": "RGB",
+            }
+        )
+
+    for i, record in enumerate(records):
+        target = records[(i + 1) % n]
+        record["shuffled_index"] = target["index"]
+        record["shuffled_sample_id"] = target["sample_id"]
+        record["shuffled_image_path"] = target["image_path"]
+        record["shuffled_pixel_sha256"] = target["pixel_sha256"]
+
+    manifest = data / f"mmstar_{n}.jsonl"
+    manifest.write_text(
+        "".join(json.dumps(r, sort_keys=True) + "\n" for r in records),
+        encoding="utf-8",
+        newline="\n",
+    )
+    meta = {
+        "manifest_file": manifest.name,
+        "manifest_sha256": _digest(manifest),
+        "stimulus_sha256": pdat.stimulus_digest(records),
+    }
+    (data / "manifest_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return data, records
+
+
+RUN_REVISION = "a" * 40
+
+
+def _verified_row(
+    record: dict,
+    condition: str,
+    pred: str | None,
+    manifest_sha: str,
+    stimulus_sha: str,
+) -> dict:
+    return {
+        "sample_id": record["sample_id"],
+        "condition": condition,
+        "pred": pred,
+        "gold": record["gold"],
+        "category": record["category"],
+        "l2_category": record["l2_category"],
+        "shuffled_index": record["shuffled_index"],
+        "model_id": "org/model",
+        "model_slug": "org-model",
+        "model_revision": RUN_REVISION,
+        "manifest_sha256": manifest_sha,
+        "stimulus_sha256": stimulus_sha,
+        "stimulus_row_sha256": audit.stimulus_row_sha256(record),
+    }
+
+
+def _write_run_meta(
+    results: Path,
+    manifest_sha: str,
+    stimulus_sha: str,
+    revision: str | None = RUN_REVISION,
+) -> None:
+    meta = {
+        "model_id": "org/model",
+        "model_revision": revision,
+        "manifest_sha256": manifest_sha,
+        "stimulus_sha256": stimulus_sha,
+        "package_versions": {"torch": "test", "transformers": "test"},
+    }
+    (results / "org-model_run_meta.json").write_text(
+        json.dumps(meta), encoding="utf-8"
+    )
+
+
+def _write_results(results: Path, rows: list[dict]) -> None:
+    results.mkdir(parents=True, exist_ok=True)
+    (results / "org-model_predictions.jsonl").write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _valid_rows(
+    records: list[dict], manifest_sha: str, stimulus_sha: str
+) -> list[dict]:
+    rows = []
+    for i, record in enumerate(records):
+        rows.append(_verified_row(record, "clean", "A", manifest_sha, stimulus_sha))
+        rows.append(
+            _verified_row(
+                record, "blind_zero", "A" if i < 2 else "B", manifest_sha, stimulus_sha
+            )
+        )
+        rows.append(
+            _verified_row(
+                record,
+                "shuffled_img",
+                "A" if i < 1 else "B",
+                manifest_sha,
+                stimulus_sha,
+            )
+        )
+    return rows
+
+
+def test_stimulus_digest_ignores_png_container_bytes() -> None:
+    """The cross-machine identity must survive a PNG re-encode, and only that."""
+    records = [
+        {"sample_id": "s0", "index": 1, "pixel_sha256": "p", "gold": "A"},
+        {"sample_id": "s1", "index": 2, "pixel_sha256": "q", "gold": "B"},
+    ]
+    base = pdat.stimulus_digest(records)
+
+    reencoded = [dict(r) for r in records]
+    reencoded[0]["image_sha256"] = "0" * 64
+    assert pdat.stimulus_digest(reencoded) == base
+
+    different_pixels = [dict(r) for r in records]
+    different_pixels[0]["pixel_sha256"] = "0" * 64
+    assert pdat.stimulus_digest(different_pixels) != base
+
+    different_text = [dict(r) for r in records]
+    different_text[1]["gold"] = "C"
+    assert pdat.stimulus_digest(different_text) != base
+
+
+def test_build_summary_accepts_verified_bundle(tmp_path: Path) -> None:
+    data, records = _write_stimulus(tmp_path)
+    meta = json.loads((data / "manifest_meta.json").read_text(encoding="utf-8"))
+    results = tmp_path / "results"
+    _write_results(
+        results,
+        _valid_rows(records, meta["manifest_sha256"], meta["stimulus_sha256"]),
+    )
+    _write_run_meta(results, meta["manifest_sha256"], meta["stimulus_sha256"])
+
+    summary = report.build_summary(results, manifest_path=data / "mmstar_4.jsonl")
+
+    assert summary["manifest_sha256"] == meta["manifest_sha256"]
+    assert summary["stimulus_sha256"] == meta["stimulus_sha256"]
+    assert summary["verification"]["images_verified"] == 8
+    model = summary["models"]["org-model"]
+    assert model["overall"]["clean"]["accuracy"] == pytest.approx(1.0)
+    # i=1: blind correct, shuffled wrong; no reverse discordance.
+    control = model["mcnemar_blind_vs_shuffled"]
+    assert control["b"] == 1
+    assert control["c"] == 0
+    assert control["p_value"] == pytest.approx(1.0)
+
+
+def test_build_summary_rejects_unpinned_run_meta(tmp_path: Path) -> None:
+    data, records = _write_stimulus(tmp_path)
+    meta = json.loads((data / "manifest_meta.json").read_text(encoding="utf-8"))
+    results = tmp_path / "results"
+    _write_results(
+        results,
+        _valid_rows(records, meta["manifest_sha256"], meta["stimulus_sha256"]),
+    )
+    _write_run_meta(
+        results,
+        meta["manifest_sha256"],
+        meta["stimulus_sha256"],
+        revision=None,
+    )
+
+    with pytest.raises(report.ManifestMismatch, match="model_revision"):
+        report.build_summary(results, manifest_path=data / "mmstar_4.jsonl")
+
+
+def test_build_summary_rejects_malformed_prediction_file(tmp_path: Path) -> None:
+    data, _ = _write_stimulus(tmp_path)
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "org-model_predictions.jsonl").write_text(
+        "{not json}\n", encoding="utf-8"
+    )
+
+    with pytest.raises(report.ManifestMismatch, match="malformed JSON"):
+        report.build_summary(results, manifest_path=data / "mmstar_4.jsonl")
+
+
+def test_build_summary_rejects_manifest_byte_tamper(tmp_path: Path) -> None:
+    data, records = _write_stimulus(tmp_path)
+    manifest = data / "mmstar_4.jsonl"
+    tampered = manifest.read_text(encoding="utf-8").replace(
+        '"gold": "A"', '"gold": "B"', 1
+    )
+    manifest.write_text(tampered, encoding="utf-8", newline="\n")
+    results = tmp_path / "results"
+    _write_results(results, [])
+
+    with pytest.raises(report.ManifestMismatch, match="byte hash mismatch"):
+        report.build_summary(results, manifest_path=manifest)
+
+
+def test_build_summary_rejects_stimulus_digest_tamper(tmp_path: Path) -> None:
+    data, records = _write_stimulus(tmp_path)
+    meta_path = data / "manifest_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["stimulus_sha256"] = "0" * 64
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    results = tmp_path / "results"
+    _write_results(results, [])
+
+    with pytest.raises(report.ManifestMismatch, match="stimulus digest mismatch"):
+        report.build_summary(results, manifest_path=data / "mmstar_4.jsonl")
+
+
+def test_build_summary_rejects_image_pixel_drift(tmp_path: Path) -> None:
+    from PIL import Image
+
+    data, _ = _write_stimulus(tmp_path)
+    Image.new("RGB", (8, 6), (255, 255, 255)).save(
+        data / "images" / "0100.png", format="PNG"
+    )
+    results = tmp_path / "results"
+    _write_results(results, [])
+
+    with pytest.raises(report.ManifestMismatch, match="decoded pixels"):
+        report.build_summary(results, manifest_path=data / "mmstar_4.jsonl")
+
+
+def test_build_summary_rejects_legacy_manifest_hash(tmp_path: Path) -> None:
+    data, records = _write_stimulus(tmp_path)
+    meta = json.loads((data / "manifest_meta.json").read_text(encoding="utf-8"))
+    results = tmp_path / "results"
+    _write_results(
+        results, _valid_rows(records, "2" * 64, meta["stimulus_sha256"])
+    )
+
+    with pytest.raises(report.ManifestMismatch, match="Rerun the audit"):
+        report.build_summary(results, manifest_path=data / "mmstar_4.jsonl")
+
+
+def test_build_summary_rejects_missing_stimulus_digest(tmp_path: Path) -> None:
+    data, records = _write_stimulus(tmp_path)
+    meta = json.loads((data / "manifest_meta.json").read_text(encoding="utf-8"))
+    rows = _valid_rows(records, meta["manifest_sha256"], meta["stimulus_sha256"])
+    for row in rows:
+        row.pop("stimulus_sha256")
+    results = tmp_path / "results"
+    _write_results(results, rows)
+
+    with pytest.raises(report.ManifestMismatch, match="must be rerun"):
+        report.build_summary(results, manifest_path=data / "mmstar_4.jsonl")
+
+
+def test_audit_verify_images_detects_pixel_mismatch(tmp_path: Path) -> None:
+    from PIL import Image
+
+    data, records = _write_stimulus(tmp_path)
+    assert audit.verify_images(records, data) == 8
+
+    Image.new("RGB", (8, 6), (0, 0, 0)).save(
+        data / records[1]["image_path"], format="PNG"
+    )
+    with pytest.raises(ValueError, match="decoded pixels"):
+        audit.verify_images(records, data)
+
+
+def test_images_only_rebuild_keeps_manifest_bytes(tmp_path: Path, monkeypatch) -> None:
+    """Rebuild PNGs from a fake hub dataset and verify the committed manifest."""
+    import argparse
+
+    from PIL import Image
+
+    data, records = _write_stimulus(tmp_path)
+    manifest = data / "mmstar_4.jsonl"
+    meta_path = data / "manifest_meta.json"
+    before_manifest = manifest.read_bytes()
+    before_meta = meta_path.read_bytes()
+
+    rows = [
+        {"index": record["index"], "image": Image.new("RGB", (8, 6), (10 + 20 * i, 5, 7))}
+        for i, record in enumerate(records)
+    ]
+
+    class FakeDataset:
+        def __len__(self):
+            return len(rows)
+
+        def __getitem__(self, key):
+            if key == "index":
+                return [row["index"] for row in rows]
+            return rows[key]
+
+    monkeypatch.setattr("datasets.load_dataset", lambda *a, **k: FakeDataset())
+    args = argparse.Namespace(manifest=str(manifest), revision=None)
+
+    assert pdat.rebuild_images_from_manifest(args) == 0
+    assert manifest.read_bytes() == before_manifest
+    assert meta_path.read_bytes() == before_meta
+    assert audit.verify_images(records, data) == 8
+
+    rows[0]["image"] = Image.new("RGB", (8, 6), (0, 0, 0))
+    with pytest.raises(SystemExit, match="decoded pixels"):
+        pdat.rebuild_images_from_manifest(args)
+
+
+def test_model_revisions_are_pinned_commits() -> None:
+    for model_id, revision in audit.PINNED_MODELS.items():
+        assert len(revision) == 40, model_id
+        int(revision, 16)
+
+
+def test_resolve_model_revision(monkeypatch) -> None:
+    import types
+
+    class FakeApi:
+        def model_info(self, model_id, revision=None):
+            assert revision
+            return types.SimpleNamespace(sha=revision)
+
+    monkeypatch.setattr("huggingface_hub.HfApi", FakeApi)
+
+    model_id = "Qwen/Qwen2-VL-2B-Instruct"
+    info = audit.resolve_model_revision(model_id)
+    assert info["resolved"] == audit.PINNED_MODELS[model_id]
+    assert info["source"] == "pinned"
+
+    explicit = "a" * 40
+    info = audit.resolve_model_revision("org/unknown", explicit)
+    assert info["resolved"] == explicit
+    assert info["source"] == "cli"
+
+    with pytest.raises(SystemExit, match="no pinned revision"):
+        audit.resolve_model_revision("org/unknown")
+
+
+def test_render_markdown_includes_control_test() -> None:
+    records = []
+    for i in range(6):
+        records.append(_record(f"s{i}", "clean", "A"))
+        records.append(_record(f"s{i}", "blind_zero", "A" if i < 4 else "B"))
+        records.append(_record(f"s{i}", "shuffled_img", "A" if i < 1 else "B"))
+    summary = {
+        "generated_utc": "now",
+        "models": {"org-model": report.summarise_model("org-model", records)},
+    }
+    block = report.render_markdown(summary)
+    assert "Control-vs-control" in block
+    assert "blind_zero" in block and "shuffled_img" in block
+    assert "| `org-model` | 3 | 0 | 3 |" in block
 
 
 # --------------------------------------------------------------------------- #

@@ -35,12 +35,36 @@ from typing import Any
 
 from PIL import Image
 
-from prepare_data import MAX_EDGE, sha256_file
+from prepare_data import MAX_EDGE, pixel_sha256, sha256_file, stimulus_digest
 
 CONDITIONS = ("clean", "blind_zero", "shuffled_img")
 PROMPT_SUFFIX = "\nAnswer with a single letter (A, B, C, or D)."
 MAX_NEW_TOKENS = 16
 DEFAULT_SEED = 42
+
+#: Model commit SHAs verified against the Hugging Face Hub at pin time
+#: (2026-12-13).  A run without a resolved commit cannot be reproduced, so an
+#: unpinned model is refused rather than silently tracked from ``main``.
+PINNED_MODELS = {
+    "Qwen/Qwen2-VL-2B-Instruct": "1860c46f12b7449d0f5b426a7474ab715342bc65",
+    "HuggingFaceTB/SmolVLM-Instruct": "bb436dc36521da6d8cf80a8fdeb12e6b2e323f81",
+}
+
+#: Fields that identify the exact stimulus a prediction answered.  Recomputed
+#: from the manifest by ``report.py``; independent of PNG container bytes.
+STIMULUS_ROW_FIELDS = (
+    "sample_id",
+    "index",
+    "category",
+    "l2_category",
+    "gold",
+    "question_raw",
+    "options",
+    "image_path",
+    "pixel_sha256",
+    "shuffled_index",
+    "shuffled_pixel_sha256",
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -147,6 +171,74 @@ def detect_family(model: Any, processor: Any, model_id: str) -> str:
 
 def model_slug(model_id: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", model_id.lower()).strip("-")
+
+
+def resolve_model_revision(
+    model_id: str, requested: str | None = None
+) -> dict[str, Any]:
+    """Resolve the exact Hub commit a run will use and record how it was chosen.
+
+    Order: explicit ``--revision`` > committed pin > hard failure.  The Hub is
+    asked to translate a branch/tag into a commit SHA; when that lookup is
+    unavailable but the caller supplied a full commit SHA, the run may proceed
+    (the weights can still come from cache) and the fallback is logged.
+    """
+    revision = requested or PINNED_MODELS.get(model_id)
+    source = "cli" if requested else "pinned"
+    if not revision:
+        raise SystemExit(
+            f"{model_id} has no pinned revision. Pass --revision <40-character "
+            "commit SHA>; an unpinned Hub branch is not reproducible."
+        )
+
+    try:
+        from huggingface_hub import HfApi
+
+        info = HfApi().model_info(model_id, revision=revision)
+        resolved = info.sha
+        hub = "resolved"
+    except Exception as exc:  # noqa: BLE001 - offline/cached runs are allowed
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise SystemExit(
+                f"could not resolve {model_id}@{revision} to a commit SHA ({exc}); "
+                "refusing to run an unverifiable revision"
+            ) from exc
+        resolved = revision
+        hub = f"unavailable: {exc}"
+
+    if len(resolved) != 40:
+        raise SystemExit(
+            f"{model_id}: Hub returned a non-commit revision {resolved!r}"
+        )
+    return {
+        "requested": revision,
+        "resolved": resolved,
+        "source": source,
+        "hub_resolution": hub,
+    }
+
+
+def _package_versions() -> dict[str, str | None]:
+    """Record the exact libraries a run used, so the environment is auditable."""
+    from importlib import metadata
+
+    distributions = {
+        "torch": "torch",
+        "transformers": "transformers",
+        "datasets": "datasets",
+        "accelerate": "accelerate",
+        "huggingface_hub": "huggingface_hub",
+        "numpy": "numpy",
+        "pillow": "Pillow",
+        "scipy": "scipy",
+    }
+    versions: dict[str, str | None] = {}
+    for key, distribution in distributions.items():
+        try:
+            versions[key] = metadata.version(distribution)
+        except metadata.PackageNotFoundError:
+            versions[key] = None
+    return versions
 
 
 def load_model(
@@ -290,27 +382,86 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def stimulus_row_sha256(record: dict[str, Any]) -> str:
+    """Hash the manifest fields a prediction must match, without PNG bytes."""
+    payload = {field: record.get(field) for field in STIMULUS_ROW_FIELDS}
+    return _sha256_text(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+
+
+def verify_images(records: list[dict[str, Any]], data_dir: Path) -> int:
+    """Verify every referenced PNG against the manifest's decoded-pixel hash.
+
+    PNG *file* hashes are not checked: they legitimately differ between
+    Pillow/zlib builds.  Pixels, dimensions and the shuffled target must match,
+    otherwise the model would be evaluated on stimuli the manifest does not
+    describe.
+    """
+    by_id = {record["sample_id"]: record for record in records}
+    checked = 0
+    for record in records:
+        shuffled = by_id.get(record.get("shuffled_sample_id"))
+        if shuffled is None:
+            raise ValueError(
+                f"{record['sample_id']}: shuffled_sample_id "
+                f"{record.get('shuffled_sample_id')!r} is not in the manifest"
+            )
+        targets = (
+            (record["image_path"], record["pixel_sha256"], record["image_size"]),
+            (
+                record["shuffled_image_path"],
+                record["shuffled_pixel_sha256"],
+                shuffled["image_size"],
+            ),
+        )
+        for relative, expected_pixels, expected_size in targets:
+            path = data_dir / relative
+            if not path.is_file():
+                raise ValueError(
+                    f"missing image {path}; rebuild it from the committed manifest "
+                    "with `python src/prepare_data.py --images-only`"
+                )
+            with Image.open(path) as image:
+                image = image.convert("RGB")
+                actual_size = list(image.size)
+                actual_pixels = pixel_sha256(image)
+            if actual_size != expected_size:
+                raise ValueError(
+                    f"{path}: size {actual_size} != manifest {expected_size}"
+                )
+            if actual_pixels != expected_pixels:
+                raise ValueError(
+                    f"{path}: decoded pixels hash to {actual_pixels}, manifest "
+                    f"records {expected_pixels}"
+                )
+            checked += 1
+    return checked
+
+
 # --------------------------------------------------------------------------- #
 # Manifest / results plumbing
 # --------------------------------------------------------------------------- #
 def verify_manifest(path: Path) -> dict[str, Any]:
-    """Check a manifest against the SHA-256 recorded beside it.
+    """Check a manifest against both recorded digests.
 
-    Returns ``{"verified": bool, "sha256": str, "reason": str}``.  A mismatch is
-    fatal.  A *missing* or non-matching metadata file is not fatal -- a caller
-    may legitimately audit a copied manifest -- but it must never be reported as
-    a pass: the caller is told, and the status is written into the run metadata.
+    Returns ``{"verified": bool, "sha256": str, "stimulus_sha256": str | None,
+    "reason": str}``.  A byte-hash mismatch and a stimulus-digest mismatch are
+    both fatal (the file was tampered with, or describes different stimuli).
+    Missing metadata or a missing digest is reported as unverified, never as a
+    pass; ``audit.py`` refuses to run in that state.
     """
     if not path.is_file():
         raise FileNotFoundError(f"manifest not found: {path}")
 
     actual = sha256_file(path)
+    records = load_manifest(path)
+    actual_stimulus = stimulus_digest(records)
     meta_path = path.parent / "manifest_meta.json"
 
     if not meta_path.is_file():
         return {
             "verified": False,
             "sha256": actual,
+            "stimulus_sha256": actual_stimulus,
             "reason": f"{meta_path.name} not found next to the manifest",
         }
 
@@ -320,6 +471,7 @@ def verify_manifest(path: Path) -> dict[str, Any]:
         return {
             "verified": False,
             "sha256": actual,
+            "stimulus_sha256": actual_stimulus,
             "reason": f"{meta_path.name} is not valid JSON ({exc})",
         }
 
@@ -328,6 +480,7 @@ def verify_manifest(path: Path) -> dict[str, Any]:
         return {
             "verified": False,
             "sha256": actual,
+            "stimulus_sha256": actual_stimulus,
             "reason": f"{meta_path.name} does not describe {path.name}",
         }
 
@@ -336,10 +489,29 @@ def verify_manifest(path: Path) -> dict[str, Any]:
             f"manifest hash mismatch for {path}: expected {expected}, got {actual}"
         )
 
+    expected_stimulus = meta.get("stimulus_sha256")
+    if not expected_stimulus:
+        return {
+            "verified": False,
+            "sha256": actual,
+            "stimulus_sha256": actual_stimulus,
+            "reason": (
+                f"{meta_path.name} records no stimulus_sha256; regenerate metadata "
+                "with `python src/prepare_data.py --images-only`"
+            ),
+        }
+    if actual_stimulus != expected_stimulus:
+        raise ValueError(
+            f"stimulus digest mismatch for {path}: expected {expected_stimulus}, "
+            f"got {actual_stimulus}"
+        )
+
     return {
         "verified": True,
         "sha256": actual,
-        "reason": "sha256 matches manifest_meta.json",
+        "stimulus_sha256": actual_stimulus,
+        "dataset_revision": meta.get("dataset_revision"),
+        "reason": "manifest and stimulus digests match manifest_meta.json",
     }
 
 
@@ -374,19 +546,37 @@ def subsample(records: list[dict[str, Any]], limit: int | None) -> list[dict[str
 
 
 def load_done_keys(path: Path) -> set[tuple[str, str]]:
+    """Read completed pairs, repairing only a torn final line.
+
+    A hard crash can leave a partial last line (every write is flushed, but a
+    kill can land mid-write).  That line is dropped so the pair is re-evaluated.
+    Any malformed line that is *not* the torn tail is fatal: silently skipping
+    it would let `report.py` see a log that no longer matches the run.
+    """
     done: set[tuple[str, str]] = set()
     if not path.is_file():
         return done
-    with open(path, "r", encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # tolerate a torn final line from a hard crash
-            done.add((record.get("sample_id"), record.get("condition")))
+
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        keep = data[: data.rfind(b"\n") + 1]
+        path.write_bytes(keep)
+        print(
+            f"warning: dropped a torn final line from {path}", file=sys.stderr
+        )
+        data = keep
+
+    for line_number, line in enumerate(data.decode("utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(
+                f"{path}:{line_number}: malformed JSON ({exc}); repair the log "
+                "before resuming"
+            ) from exc
+        done.add((record.get("sample_id"), record.get("condition")))
     return done
 
 
@@ -465,23 +655,28 @@ def main(argv: list[str] | None = None) -> int:
 
     # Integrity first: never append predictions to a stimulus set we cannot vouch for.
     manifest_status = verify_manifest(manifest_path)
-    if manifest_status["verified"]:
-        print(f"manifest: sha256 verified ({manifest_status['sha256'][:16]}...)", flush=True)
-    else:
-        print(
-            f"warning: manifest integrity unverified -- {manifest_status['reason']} "
-            f"(sha256 {manifest_status['sha256'][:16]}...); recorded in the run metadata",
-            file=sys.stderr,
-            flush=True,
+    if not manifest_status["verified"]:
+        raise SystemExit(
+            f"manifest integrity unverified -- {manifest_status['reason']}. "
+            "Refusing to run on unverifiable stimuli."
         )
+    print(
+        f"manifest: sha256 verified ({manifest_status['sha256'][:16]}...) "
+        f"stimulus={manifest_status['stimulus_sha256'][:16]}...",
+        flush=True,
+    )
 
-    records = subsample(load_manifest(manifest_path), args.limit)
+    data_dir = manifest_path.parent
+    all_records = load_manifest(manifest_path)
+    checked = verify_images(all_records, data_dir)
+    print(f"images: {checked} pixel hashes verified", flush=True)
+
+    records = subsample(all_records, args.limit)
     print(f"manifest: {args.manifest} -> {len(records)} samples", flush=True)
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    data_dir = manifest_path.parent
     manifest_sha = manifest_status["sha256"]
     slug = model_slug(args.model_id)
     predictions_path = out_dir / f"{slug}_predictions.jsonl"
@@ -503,12 +698,46 @@ def main(argv: list[str] | None = None) -> int:
         print("nothing to do", flush=True)
         return 0
 
-    bundle = load_model(args.model_id, revision=args.revision)
+    revision_info = resolve_model_revision(args.model_id, args.revision)
+    print(
+        f"revision: {revision_info['resolved']} "
+        f"({revision_info['source']}, hub {revision_info['hub_resolution']})",
+        flush=True,
+    )
+    bundle = load_model(args.model_id, revision=revision_info["resolved"])
+
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            cuda_capability = ".".join(
+                map(str, torch.cuda.get_device_capability())
+            )
+            gpu_memory_gb = round(
+                torch.cuda.get_device_properties(0).total_memory / 1e9, 1
+            )
+        else:
+            cuda_capability = None
+            gpu_memory_gb = None
+    except ImportError:
+        cuda_capability = None
+        gpu_memory_gb = None
+
     run_meta = {
         **bundle["info"],
+        "model_revision": revision_info["resolved"],
+        "model_revision_requested": revision_info["requested"],
+        "model_revision_source": revision_info["source"],
+        "model_revision_hub": revision_info["hub_resolution"],
+        "package_versions": _package_versions(),
+        "platform": platform.platform(),
+        "cuda_capability": cuda_capability,
+        "gpu_memory_gb": gpu_memory_gb,
         "manifest_file": manifest_path.name,
         "manifest_sha256": manifest_sha,
-        "manifest_verified": bool(manifest_status["verified"]),
+        "stimulus_sha256": manifest_status["stimulus_sha256"],
+        "dataset_revision": manifest_status.get("dataset_revision"),
+        "manifest_verified": True,
         "manifest_verification": manifest_status["reason"],
         "conditions": conditions,
         "max_new_tokens": MAX_NEW_TOKENS,
@@ -521,12 +750,25 @@ def main(argv: list[str] | None = None) -> int:
     }
     if run_meta_path.is_file():
         previous = json.loads(run_meta_path.read_text(encoding="utf-8"))
-        for key in ("model_id", "manifest_sha256"):
+        for key in (
+            "model_id",
+            "model_revision",
+            "manifest_sha256",
+            "stimulus_sha256",
+        ):
             if previous.get(key) != run_meta.get(key):
                 raise SystemExit(
                     f"{run_meta_path} was written for a different {key} "
                     f"({previous.get(key)!r} != {run_meta.get(key)!r}); "
                     "refusing to append incompatible predictions"
+                )
+        for key in ("torch_version", "transformers_version", "python_version"):
+            if previous.get(key) not in (None, run_meta.get(key)):
+                print(
+                    f"warning: {run_meta_path} recorded {key}="
+                    f"{previous.get(key)!r}, this run uses {run_meta.get(key)!r}",
+                    file=sys.stderr,
+                    flush=True,
                 )
     else:
         run_meta_path.write_text(
@@ -561,8 +803,11 @@ def main(argv: list[str] | None = None) -> int:
                     "latency_ms": round(latency_ms, 3),
                     "model_id": args.model_id,
                     "model_slug": slug,
+                    "model_revision": revision_info["resolved"],
                     "shuffled_index": record.get("shuffled_index"),
                     "manifest_sha256": manifest_sha,
+                    "stimulus_sha256": manifest_status["stimulus_sha256"],
+                    "stimulus_row_sha256": stimulus_row_sha256(record),
                     **diagnostics,
                 }
                 handle.write(json.dumps(row, ensure_ascii=False))

@@ -79,5 +79,6 @@
   "sampling_config_sha256": "ab8d913999df280b1ab249eaae1c4ddc3509b7fa9d95548073aa7590afb9d230",
   "seed": 42,
   "selection": "sha256_rank_within_category",
-  "split": "val"
+  "split": "val",
+  "stimulus_sha256": "fcfcb04744e2d3b790b1eb6fcdc94373a29457b25c1d4cf50ff1a085dda8e4c5"
 }

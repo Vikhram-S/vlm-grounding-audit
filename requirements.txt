@@ -1,16 +1,22 @@
-# VLM-Grounding-Audit — dependency set for Google Colab T4 (Turing SM75, 15 GB).
+# VLM-Grounding-Audit — pinned dependency set.
 #
-# torch is deliberately given only a lower bound: Colab ships a CUDA-matched
-# wheel, and pinning an exact build here would drag in a CPU-only wheel on
-# `pip install -r`. The exact runtime versions actually used for a given run
-# are recorded in results/<model_slug>_run_meta.json.
-torch>=2.4,<3
-transformers>=4.46.0
-accelerate>=0.34
-datasets>=2.20
-pillow>=10.0
-numpy>=1.26
-scipy>=1.11
-tqdm>=4.66
-pytest>=8.0
-nbformat>=5.9
+# Exact versions for the audit runtime (Python 3.13 on Colab T4). `torch` and
+# `transformers` match results/*_run_meta.json; the remaining versions are those
+# verified locally against the committed manifest and test suite.
+#
+# Colab ships its own CUDA-matched torch. `torch==2.14.1` from PyPI is the
+# CUDA build on Linux; if pip resolves a CPU-only wheel, install it first from
+# the CUDA 13 index and then run `pip install -r requirements.txt`:
+#   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1
+transformers==5.24.1
+tokenizers==0.23.3
+huggingface-hub==1.33.0
+accelerate==1.13.0
+datasets==4.8.5
+pillow==12.2.0
+numpy==2.4.4
+scipy==1.17.1
+tqdm==4.67.3
+pytest==9.0.3
+nbformat==5.10.4

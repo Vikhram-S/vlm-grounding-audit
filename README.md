@@ -3,11 +3,11 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Seed 42](https://img.shields.io/badge/Seed-42-6f42c1)](#reproduction)
 [![Benchmark MMStar N=300](https://img.shields.io/badge/Benchmark-MMStar%20%28N%3D300%29-0b7285)](#counterfactual-protocol)
-[![Verified on T4 GPU](https://img.shields.io/badge/Verified%20on-T4%20GPU-76b900?logo=nvidia&logoColor=white)](#execution-guarantees)
+[![T4 GPU run](https://img.shields.io/badge/T4%20GPU%20run-76b900?logo=nvidia&logoColor=white)](#execution-guarantees)
 
 **When a model's answer changes, did the image change it?**
 
-Benchmark accuracy cannot separate perception from text priors and memorisation. This suite holds the question fixed, varies only the visual evidence, and measures the accuracy the real image actually buys.
+Benchmark accuracy cannot separate perception from text priors and memorisation. This suite holds the question fixed, varies only the visual evidence, and estimates the accuracy advantage the real image buys over two controls.
 
 ---
 
@@ -22,7 +22,7 @@ Two documented failure modes motivate the controls: **text inertia** (outputs ba
 | **MMStar** [Chen et al., 2024] | A curated, vision-indispensable MCQ benchmark | Per-model, per-item measurement of whether a model exploits that property |
 | **Text inertia** [Liu et al., ECCV 2024] | Outputs can be invariant to image removal | A paired, per-sample estimate of accuracy attributable to the image, with a CI |
 | **VLM blindness** [Rahmanzadehgervi et al., ACCV 2024] | Simple visual tasks expose failures benchmarks hide | The same diagnostic logic applied to benchmark items |
-| **Modality-bias controls** (ExplainableVLM-Rad) | Blank-image substitution detects image-ignoring reports | Adds a semantically plausible distractor and a formal effect size |
+| **Modality-bias controls** ([ExplainableVLM-Rad](https://vikhram-s.github.io/files/Vikhram_S_Thesis_ExplainableVLM-Rad.pdf), thesis) | Blank-image substitution detects image-ignoring radiology reports | Adds a semantically plausible distractor and a formal effect size |
 
 This is **not a new benchmark**. It re-uses MMStar items and reports a statistic about a model, not a leaderboard score.
 
@@ -50,17 +50,19 @@ graph LR
 | Condition | Visual input | What it measures |
 |:--|:--|:--|
 | `clean` | Ground-truth image | seeing + prior |
-| `blind_zero` | Solid black RGB image, same dimensions | prior alone, with the visual token budget held constant |
-| `shuffled_img` | Different image from the **same category** | prior + plausible but unsupported visual context |
+| `blind_zero` | Solid black RGB image, same dimensions | prior alone; dimensions — and therefore visual token count — held constant |
+| `shuffled_img` | Different image from the **same category** | prior + plausible but unsupported visual context; dimensions and token count are **not** matched |
 
-The three controls are enforced, not assumed:
+The controls are enforced, not assumed:
 
 | Constraint | Enforcement |
 |:--|:--|
-| **Same geometry** | The black image keeps the clean image's dimensions, so both produce the same number of visual tokens. |
+| **Token budget (`blind_zero` only)** | The black image keeps the clean image's dimensions, so it produces the same number of visual tokens. `shuffled_img` is a different photograph with different dimensions, so its token count is not held constant. |
 | **Derangement** | A bijection within each category with no fixed points: every image is used exactly once, and no item keeps its own. |
 | **Pixel-distinctness** | Pixel-identical MMStar pairs are excluded from the derangement; the checked pixel hash is stored in the manifest. |
-| **Determinism** | SHA-256 ranking selects items; a seeded Fisher–Yates draw builds the derangement. Rebuilds reproduce byte for byte, verified by hash. |
+| **Image identity** | Before inference, every PNG is decoded and its pixel SHA-256 is checked against the manifest. A missing or altered image aborts the run. |
+| **Cross-machine identity** | `stimulus_sha256` covers decoded pixels, question text, options, gold letter, geometry and derangement. It is the identity `report.py` enforces; it is independent of PNG container bytes. |
+| **Determinism** | SHA-256 ranking selects items; a seeded Fisher–Yates draw builds the derangement. Selection, derangement and decoded pixels rebuild identically. PNG *container* bytes depend on the Pillow/zlib build, so they are not claimed to rebuild byte for byte across machines. |
 
 ## Mathematical definitions
 
@@ -82,7 +84,7 @@ An unparseable output contributes $0$. It is never imputed, defaulted, or re-ran
 - \max\left\{\mathrm{Acc}(\mathrm{blind}),\ \mathrm{Acc}(\mathrm{shuffled})\right\}.
 ```
 
-Taking the maximum makes $\Delta_{\mathrm{vis}}$ a conservative lower bound: the model is credited with its strongest excuse.
+Subtracting the *best* control credits the model with its stronger excuse, so $\Delta_{\mathrm{vis}}$ is a deliberately conservative point estimate relative to that control. It is **not** a formal lower confidence bound; the lower endpoint of the interval plays that role. Neither control is guaranteed to be information-free: `blind_zero` is token-matched, `shuffled_img` is not, and a plausible wrong image can lower accuracy below the black-image baseline.
 
 **Confidence interval.** A paired percentile bootstrap with $B = 2000$ resamples and `seed = 42`. One index vector per replicate is shared by all conditions, preserving pairing; the interval is the 2.5th–97.5th percentile of $\Delta_{\mathrm{vis}}^{(b)}$.
 
@@ -102,16 +104,18 @@ p = \min\left\{1,\ 2\sum_{j=0}^{\min(b,c)} \binom{n}{j} 2^{-n}\right\},
 
 and $p = 1$ when $n = 0$ — the expected signature of a model whose answers do not depend on the image. Concordant items carry no evidence either way.
 
+The same test is applied to `blind_zero` versus `shuffled_img` ($b$ = black correct and shuffled wrong, $c$ = the reverse). It answers a different question: whether a plausible wrong image changes accuracy relative to no visual signal at all. A non-significant result does **not** establish equivalence, and two tests per model are reported without multiplicity correction.
+
 **Option bias.** The suite reports the predicted-letter distribution (`%A`, `%B`, `%C`, `%D`, `%Unparseable`) per condition over the same denominator $N$, so collapse onto one letter cannot hide inside an accuracy figure.
 
 ## Repository layout
 
 ```text
-requirements.txt
-src/prepare_data.py     # deterministic manifest + control construction
-src/audit.py            # model adapter, three conditions, crash-safe JSONL
-src/report.py           # metrics, bootstrap, McNemar, README injection
-tests/test_audit.py     # invariants, parser, statistics, README injection
+requirements.txt        # exact, auditable dependency pins
+src/prepare_data.py     # deterministic manifest + controls, and --images-only rebuild
+src/audit.py            # pinned model adapter, three conditions, crash-safe JSONL
+src/report.py           # fail-closed verification, metrics, bootstrap, McNemar, README injection
+tests/test_audit.py     # invariants, parser, statistics, verification, README injection
 notebooks/colab_runner.ipynb
 README.md
 ```
@@ -120,30 +124,77 @@ Artifacts land in `data/` (manifest, images, SHA-256 metadata) and `results/` (p
 
 ## Reproduction
 
+The stimulus set is the committed `data/mmstar_300.jsonl` plus its PNGs. A fresh clone rebuilds **only the images**, verifies every decoded pixel against the committed manifest, and never rewrites the manifest:
+
 ```bash
 pip install -r requirements.txt
 
-# 1. Build the stimulus set (defaults: 50 items per category, seed 42)
-python src/prepare_data.py --samples-per-cat 50 --seed 42 --out-dir data
+# 1. Materialise the 300 PNGs for the committed manifest (pixel-verified)
+python src/prepare_data.py --images-only --manifest data/mmstar_300.jsonl
 
 # 2. Audit one model at a time (each run is independently resumable)
-python src/audit.py --model-id Qwen/Qwen2-VL-2B-Instruct
-python src/audit.py --model-id HuggingFaceTB/SmolVLM-Instruct
+python src/audit.py --model-id Qwen/Qwen2-VL-2B-Instruct \
+    --manifest data/mmstar_300.jsonl --out-dir results
+python src/audit.py --model-id HuggingFaceTB/SmolVLM-Instruct \
+    --manifest data/mmstar_300.jsonl --out-dir results
 
-# 3. Aggregate and refresh the results block in this README
-python src/report.py
+# 3. Verify provenance, aggregate, and refresh the results block
+python src/report.py --manifest data/mmstar_300.jsonl --readme README.md
 
 # 4. Tests
-pytest -v
+python -m pytest -v
 ```
+
+`report.py` fails closed: it aborts if the manifest bytes, the stimulus digest, any decoded image, or any prediction row disagree with the committed stimulus set. There is no override flag.
+
+The PNGs are deliberately not committed (48 MB). The committed manifest carries every image's pixel SHA-256, and `--images-only` reconstructs the images from the pinned MMStar revision and verifies them.
+
+### Pinned runtime
+
+`requirements.txt` pins exact versions. The audit runtime recorded in `results/*_run_meta.json` is Python 3.13, `torch 2.14.1`, `transformers 5.24.1`; the remaining pins are the versions verified against the committed manifest and this test suite.
+
+| Model | Pinned Hub commit |
+|:--|:--|
+| `Qwen/Qwen2-VL-2B-Instruct` | `1860c46f12b7449d0f5b426a7474ab715342bc65` |
+| `HuggingFaceTB/SmolVLM-Instruct` | `bb436dc36521da6d8cf80a8fdeb12e6b2e323f81` |
+
+`audit.py` resolves the pin to a commit SHA, refuses an unpinned model, and writes the requested/resolved revision plus every dependency version into `results/<slug>_run_meta.json` and each prediction row.
+
+### Exact Colab commands (T4)
+
+```bash
+# Runtime > Change runtime type > T4 GPU
+git clone <your-repo-url> /content/vlm-grounding-audit
+cd /content/vlm-grounding-audit
+pip install -r requirements.txt
+
+python src/prepare_data.py --images-only --manifest data/mmstar_300.jsonl
+
+python src/audit.py --model-id Qwen/Qwen2-VL-2B-Instruct \
+    --manifest data/mmstar_300.jsonl --out-dir results
+python src/audit.py --model-id HuggingFaceTB/SmolVLM-Instruct \
+    --manifest data/mmstar_300.jsonl --out-dir results
+
+python src/report.py --results-dir results \
+    --manifest data/mmstar_300.jsonl --readme README.md
+python -m pytest -v
+```
+
+`notebooks/colab_runner.ipynb` runs the same sequence, one subprocess per model so VRAM is released between runs.
+
+### Regenerating the manifest (optional, not replication)
+
+```bash
+python src/prepare_data.py --samples-per-cat 50 --seed 42 --out-dir data
+```
+
+This produces the same selected items, derangement and decoded pixels, but **not** necessarily the same file hash: PNG container bytes depend on the Pillow/zlib build. Rebuilding the file also changes its `manifest_sha256`, so existing predictions will (correctly) be rejected. Use `--images-only` to replicate; rebuild only when intentionally starting a new stimulus set, then rerun both models.
 
 Smoke test before a full run — `--limit` takes an evenly spaced subset, covering all six categories and both question formats:
 
 ```bash
 python src/audit.py --model-id Qwen/Qwen2-VL-2B-Instruct --limit 6 --out-dir results_smoke
 ```
-
-`notebooks/colab_runner.ipynb` runs the same sequence on a free Colab T4 (15 GB, Turing SM75), one subprocess per model so VRAM is released between runs.
 
 ### Execution guarantees
 
@@ -154,9 +205,15 @@ python src/audit.py --model-id Qwen/Qwen2-VL-2B-Instruct --limit 6 --out-dir res
 | **Decoding** | Greedy: `do_sample=False`, `temperature=None`, `top_p=None`, `num_beams=1`, `max_new_tokens=16`. |
 | **Memory** | Images downscaled to `max_edge=768`; realized `prompt_tokens` and `generated_tokens` are logged per row. |
 | **Resume** | Every prediction is appended and `flush()`-ed. Completed `(sample_id, condition)` pairs are skipped; hash/model mismatches are refused. |
-| **Integrity** | SHA-256 covers the manifest, image set, and sampling configuration. A manifest-hash mismatch aborts the run. |
+| **Image check** | Every PNG is decoded before inference and its pixel SHA-256 compared with the manifest. A missing or altered image aborts the run. |
+| **Provenance** | Requested/resolved model commit, dataset revision, Python, torch, transformers and the other pinned libraries are written to run metadata; the resolved model commit and both stimulus digests are repeated in every prediction row. |
+| **Integrity** | `manifest_sha256` (JSONL bytes) and `stimulus_sha256` (decoded pixels + text + derangement) must match `manifest_meta.json`; any mismatch aborts. `report.py` re-verifies both, every image, and every prediction row. |
 
 ## Results
+
+> [!WARNING]
+> **Provenance status: the block below is a historical snapshot, not a regenerated report.**
+> The committed prediction logs record manifest `2bb53be8…`, while the committed `data/mmstar_300.jsonl` hashes to `439a5139…`. The hash covers each PNG's *container bytes*: re-encoding identical pixels with a different PNG setting, or with a different Pillow/zlib build, changes it. The run-time manifest was never committed, so **the decoded pixels seen by the legacy runs cannot be verified**. `src/report.py` now fails closed on this mismatch and writes nothing. Rerun both models with the Colab procedure above to refresh the block; the numbers below remain a record of those earlier runs, not a reproduction of the committed stimuli.
 
 <!-- RESULTS_START -->
 _Generated by `src/report.py` from `results/summary.json` (2026-12-13T15:00:00+00:00). Do not edit by hand._
@@ -193,15 +250,15 @@ _Accuracies are percentages; an unparseable generation counts as incorrect. Δ<s
 
 > [!IMPORTANT]
 > ### Key empirical takeaways
-> _Snapshot of the verified values in `results/summary.json`; the generated tables above remain authoritative._
+> _Snapshot of the values in the historical `results/summary.json`; the generated tables above remain authoritative, and the provenance warning above applies._
 >
-> - **Aggregate visual reliance is real but modest.** `Qwen2-VL-2B-Instruct` reaches $\Delta_{\mathrm{vis}} = 14.7\%$ (95% CI $[8.3, 20.7]$, $p < 0.001$) and `SmolVLM-Instruct` reaches $\Delta_{\mathrm{vis}} = 13.7\%$ (95% CI $[7.7, 20.0]$, $p < 0.001$). Yet text-only priors already clear the 25% random baseline: `blind_zero` scores `28.7%` and `26.7%`.
-> - **Science & technology exposes modality collapse.** Aggregate scores hide domain blindness: on `science & technology`, `Qwen2-VL-2B-Instruct` falls to $\Delta_{\mathrm{vis}} = 0.0\%$ (`28.0%` clean vs. `28.0%` shuffled), while `SmolVLM-Instruct` drops to $\Delta_{\mathrm{vis}} = 4.0\%$ (`28.0%` clean vs. `24.0%` blind).
-> - **Plausible distractors actively mislead.** Across both models, `shuffled_img` scores *below* the zero-signal black image: `25.3%` vs. `28.7%` for `Qwen2-VL-2B-Instruct`, and `21.0%` vs. `26.7%` for `SmolVLM-Instruct`. Wrong visual context is worse than no visual context.
+> - **Aggregate visual reliance is positive in this sample, but modest.** `Qwen2-VL-2B-Instruct` reaches $\Delta_{\mathrm{vis}} = 14.7\%$ (95% CI $[8.3, 20.7]$, $p < 0.001$) and `SmolVLM-Instruct` reaches $\Delta_{\mathrm{vis}} = 13.7\%$ (95% CI $[7.7, 20.0]$, $p < 0.001$). Yet text-only priors already clear the 25% random baseline: `blind_zero` scores `28.7%` and `26.7%`.
+> - **Science & technology shows a weak descriptive signal, not "modality collapse".** In this 50-item category, `Qwen2-VL-2B-Instruct` has $\Delta_{\mathrm{vis}} = 0.0\%$ (`28.0%` clean vs. `28.0%` shuffled) and `SmolVLM-Instruct` has $\Delta_{\mathrm{vis}} = 4.0\%$ (`28.0%` clean vs. `24.0%` blind). A 0.0-point estimate is compatible with a positive effect; no per-category test is reported, and these cells are descriptive.
+> - **Plausible wrong images did not demonstrably beat the black image.** `shuffled_img` scores below `blind_zero` for both models. Paired exact McNemar tests on these logs do not establish a difference for `Qwen2-VL-2B-Instruct` and are borderline for `SmolVLM-Instruct`, uncorrected for two tests; the generated control-vs-control table carries the exact discordant counts and p-values once the audit is rerun. The direction is suggestive, not evidence that distractors "actively mislead".
 
-## Verified qualitative audit traces
+## Qualitative audit traces (verbatim)
 
-Two items pulled verbatim from `results/qwen-qwen2-vl-2b-instruct_predictions.jsonl` and `data/mmstar_300.jsonl`. Nothing below is paraphrased; `raw_output` strings are quoted exactly.
+Two items pulled verbatim from the committed prediction logs and `data/mmstar_300.jsonl`. Nothing below is paraphrased; `raw_output` strings are quoted exactly. The provenance warning above applies to the stimuli behind these rows.
 
 ### Case A — Genuine visual grounding
 
@@ -241,11 +298,14 @@ Read these before quoting a number.
 
 | Non-claim | Why it matters |
 |:--|:--|
-| **Lower bound, not causal effect** | $\Delta_{\mathrm{vis}}$ subtracts the *best* control and both controls still present image tokens. It understates reliance by construction. |
+| **Conservative estimate, not causal effect** | Subtracting the best control makes the point estimate conservative relative to that control, but the controls are not guaranteed information-free. `blind_zero` is token-matched; `shuffled_img` is not. The 95% CI is the interval estimate; no causal claim is made. |
+| **Token budget only for `blind_zero`** | The black image preserves dimensions, so its token count matches `clean`. The shuffled image is a different photograph with different dimensions and therefore a different token count; `shuffled_img` comparisons confound content with token budget. |
+| **PNG bytes are not portable** | `manifest_sha256` hashes JSONL bytes that embed PNG container hashes. PNG encoding varies with the Pillow/zlib build, so that hash is a local tamper check, not a cross-machine identity. `stimulus_sha256` (pixels + text) is the portable identity. |
+| **Legacy results are unverified** | The committed prediction logs predate the stimulus digest and record a manifest hash that is not the committed file's. Their stimulus provenance cannot be established from the repository. |
 | **Unparseable ≠ wrong** | A condition can lose accuracy by refusing more often. The unparseable column exposes this; the audit does not correct for it. |
 | **Restricted stimulus set** | Items without four unambiguous options are excluded. The audited population is "MMStar items with four usable options", not the full split. |
 | **Category-only balance** | Sampling is stratified by `category`; MMStar's 18 `l2_category` axes are not balanced. Per-axis claims are unsupported. |
-| **Descriptive per-category cells** | Each category contributes a small number of items. Paired tests are item-level; category figures are descriptive. |
+| **Descriptive per-category cells** | Each category contributes 50 items. Paired tests are item-level; category figures are descriptive, and the two McNemar tests per model are reported without multiplicity correction. |
 | **One prompt, one decode** | Results describe a single prompt suffix and greedy decoding. They do not characterise prompt sensitivity or sampling variance. |
 
 ## Citation
@@ -283,4 +343,4 @@ MMStar aggregates items from MathVista, MMMU, MMBench, SEED-Bench, ScienceQA and
 
 ## Integrity statement
 
-Every number inside the generated results block comes from `src/report.py` reading `results/summary.json`, which is derived from per-sample prediction logs. Unparseable generations are stored as `null` and scored as incorrect; they are never replaced by a guessed letter. The key takeaways are a verified snapshot of that same JSON, included for scannability. When a statistic cannot be computed — for example because a control condition is missing — the table shows `n/a` rather than an estimate.
+Every number inside the generated results block comes from `src/report.py` reading the per-sample prediction logs. Before writing anything, `report.py` verifies the manifest byte hash, the machine-independent stimulus digest, every decoded image pixel, and every prediction row; it exits non-zero on any mismatch and leaves `results/` untouched. Unparseable generations are stored as `null` and scored as incorrect; they are never replaced by a guessed letter. The key takeaways are manually maintained prose about the same historical JSON, not a generated artifact, and carry the provenance warning above. When a statistic cannot be computed — for example because a control condition is missing — the table shows `n/a` rather than an estimate.

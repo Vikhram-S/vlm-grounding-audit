@@ -20,7 +20,22 @@ Pipeline
    pixel-identical images -- MMStar contains such pairs, and swapping them
    would make the "wrong" image identical to the clean one.
 7. Write ``mmstar_{N}.jsonl`` and ``manifest_meta.json`` (which carries the
-   SHA-256 of the JSONL bytes), after asserting every invariant.
+   SHA-256 of the JSONL bytes **and** a machine-independent
+   ``stimulus_sha256``), after asserting every invariant.
+
+Two hashes, two jobs
+--------------------
+``manifest_sha256`` covers the JSONL *bytes*, which embed each PNG's byte hash.
+PNG container bytes depend on the Pillow/zlib build, so the same pixels can
+produce different bytes on a different machine.  It is therefore a local
+tamper check, not a cross-machine identity.
+
+``stimulus_sha256`` covers only what defines the experiment: decoded pixel
+hashes, question text, options, gold letter, image geometry and the
+derangement.  It is stable across machines and is what ``report.py`` enforces.
+``--images-only`` rebuilds the PNGs for a committed manifest and verifies every
+decoded pixel hash against it, so a fresh clone can reproduce the stimuli
+without regenerating (and thus invalidating) the committed manifest.
 
 No metric, accuracy or model output is produced here; this script only
 materialises the stimulus set.
@@ -290,6 +305,48 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+#: Fields that define the stimulus set.  ``image_sha256`` is deliberately
+#: excluded: it hashes PNG *container* bytes, which depend on the Pillow/zlib
+#: build.  ``pixel_sha256`` carries the actual image content instead.
+STIMULUS_FIELDS = (
+    "sample_id",
+    "index",
+    "category",
+    "l2_category",
+    "source",
+    "question_raw",
+    "question_stem",
+    "options",
+    "gold",
+    "option_format",
+    "pixel_sha256",
+    "image_size",
+    "orig_image_size",
+    "orig_image_mode",
+    "shuffled_index",
+    "shuffled_pixel_sha256",
+)
+
+
+def stimulus_digest(records: Iterable[dict[str, Any]]) -> str:
+    """Canonical digest of the experiment's stimuli, independent of PNG bytes.
+
+    Two manifests generated on different operating systems with different
+    Pillow/zlib builds produce the same digest iff they present the same
+    decoded pixels, questions, options, gold answers, geometry and derangement.
+    Ordering is by ``sample_id`` so file order cannot change the digest.
+    """
+    ordered = sorted(records, key=lambda r: r["sample_id"])
+    digest = hashlib.sha256()
+    for record in ordered:
+        payload = {field: record.get(field) for field in STIMULUS_FIELDS}
+        digest.update(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        )
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
 def _pil_from_field(field: Any) -> Image.Image:
     """Accept a decoded PIL image, a HF ``{"bytes": ...}`` dict, or a path dict."""
     if isinstance(field, Image.Image):
@@ -552,6 +609,7 @@ def materialise(
         "categories": list(CATEGORIES),
         "manifest_file": manifest_path.name,
         "manifest_sha256": manifest_sha256,
+        "stimulus_sha256": stimulus_digest(records),
         "images_sha256": images_digest.hexdigest(),
         "sampling_config_sha256": sampling_config_sha256,
         "pool_sizes_before_exclusion": len(dataset),
@@ -584,6 +642,148 @@ def _resolve_revision(revision: str | None) -> str | None:
         return revision
 
 
+# --------------------------------------------------------------------------- #
+# Images-only rebuild (keeps a committed manifest byte-identical)
+# --------------------------------------------------------------------------- #
+def read_manifest(path: Path) -> list[dict[str, Any]]:
+    """Read a manifest JSONL without importing the audit module."""
+    records: list[dict[str, Any]] = []
+    with open(path, "r", encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, start=1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                raise SystemExit(f"{path}:{line_number}: invalid JSON ({exc})") from exc
+    if not records:
+        raise SystemExit(f"{path}: manifest is empty")
+    return records
+
+
+def rebuild_images_from_manifest(args: argparse.Namespace) -> int:
+    """Rebuild ``data/images`` for a committed manifest and verify every pixel.
+
+    The manifest is never rewritten, so its byte hash stays valid.  PNG
+    container bytes may still differ from the recorded ``image_sha256`` when the
+    local Pillow/zlib build differs; that is reported, not treated as failure.
+    Any difference in decoded pixels, geometry or source image is fatal.
+    """
+    from datasets import load_dataset  # local import: keeps --help fast
+
+    manifest_path = Path(args.manifest)
+    if not manifest_path.is_file():
+        raise SystemExit(f"manifest not found: {manifest_path}")
+    out_dir = manifest_path.parent
+    meta_path = out_dir / "manifest_meta.json"
+    if not meta_path.is_file():
+        raise SystemExit(f"{meta_path} not found; cannot verify a manifest without it")
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if meta.get("manifest_file") != manifest_path.name:
+        raise SystemExit(
+            f"{meta_path} describes {meta.get('manifest_file')!r}, "
+            f"not {manifest_path.name!r}"
+        )
+    manifest_sha = sha256_file(manifest_path)
+    if meta.get("manifest_sha256") != manifest_sha:
+        raise SystemExit(
+            f"manifest hash mismatch: {meta_path} records "
+            f"{meta.get('manifest_sha256')}, file hashes to {manifest_sha}"
+        )
+
+    records = read_manifest(manifest_path)
+    digest = stimulus_digest(records)
+    recorded_digest = meta.get("stimulus_sha256")
+    if recorded_digest is not None and recorded_digest != digest:
+        raise SystemExit(
+            "stimulus digest mismatch: manifest_meta.json records "
+            f"{recorded_digest}, manifest contents hash to {digest}. "
+            "Refusing to attach images to a different stimulus set."
+        )
+    if recorded_digest is None:
+        meta["stimulus_sha256"] = digest
+        with open(meta_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(meta, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            handle.write("\n")
+        print(f"recorded stimulus_sha256={digest} in {meta_path}", flush=True)
+
+    revision = args.revision or meta.get("dataset_revision")
+    print(
+        f"Loading {DATASET_ID} ({DATASET_CONFIG}/{DATASET_SPLIT}" +
+        (f", revision {revision}" if revision else "") + ") ...",
+        flush=True,
+    )
+    dataset = load_dataset(
+        DATASET_ID, DATASET_CONFIG, split=DATASET_SPLIT, revision=revision
+    )
+
+    index_to_position: dict[int, int] = {}
+    for position, index in enumerate(dataset["index"]):
+        index_to_position[int(index)] = position
+    if len(index_to_position) != len(dataset):
+        raise SystemExit("dataset contains duplicate index values; cannot map records")
+
+    byte_drift = 0
+    for number, record in enumerate(records, start=1):
+        position = index_to_position.get(record["index"])
+        if position is None:
+            raise SystemExit(
+                f"{record['sample_id']}: index {record['index']} not in the dataset"
+            )
+
+        source = _pil_from_field(dataset[position]["image"])
+        if list(source.size) != record["orig_image_size"]:
+            raise SystemExit(
+                f"{record['sample_id']}: source image is {list(source.size)}, "
+                f"manifest records {record['orig_image_size']}"
+            )
+        if source.mode != record["orig_image_mode"]:
+            raise SystemExit(
+                f"{record['sample_id']}: source mode is {source.mode!r}, "
+                f"manifest records {record['orig_image_mode']!r}"
+            )
+
+        resized = resize_max_edge(source.convert("RGB"), MAX_EDGE)
+        if list(resized.size) != record["image_size"]:
+            raise SystemExit(
+                f"{record['sample_id']}: resized image is {list(resized.size)}, "
+                f"manifest records {record['image_size']}"
+            )
+        actual_pixels = pixel_sha256(resized)
+        if actual_pixels != record["pixel_sha256"]:
+            raise SystemExit(
+                f"{record['sample_id']}: decoded pixels hash to {actual_pixels}, "
+                f"manifest records {record['pixel_sha256']}. The resize pipeline "
+                "is not reproducing the committed stimulus."
+            )
+
+        path = out_dir / record["image_path"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        resized.save(path, format="PNG", optimize=False)
+        with Image.open(path) as written:
+            if pixel_sha256(written) != record["pixel_sha256"]:
+                raise SystemExit(
+                    f"{record['sample_id']}: PNG round-trip changed the pixels"
+                )
+        if sha256_file(path) != record["image_sha256"]:
+            byte_drift += 1
+
+        if number % 50 == 0:
+            print(f"  images: {number}/{len(records)}", flush=True)
+
+    print(f"verified {len(records)} images against {manifest_path.name}", flush=True)
+    print(f"stimulus_sha256: {digest}", flush=True)
+    print(
+        f"PNG container bytes differ from the committed hashes for "
+        f"{byte_drift}/{len(records)} images (encoder-dependent); decoded pixels "
+        "are identical.",
+        flush=True,
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Build the deterministic MMStar counterfactual audit manifest."
@@ -601,11 +801,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="optional dataset revision (branch/tag/commit) to pin",
     )
+    parser.add_argument(
+        "--images-only",
+        action="store_true",
+        help=(
+            "rebuild data/images for an existing manifest, verify every decoded "
+            "pixel hash, and leave the manifest itself untouched"
+        ),
+    )
+    parser.add_argument(
+        "--manifest",
+        default="data/mmstar_300.jsonl",
+        help="manifest used by --images-only (default: data/mmstar_300.jsonl)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.images_only:
+        return rebuild_images_from_manifest(args)
     if args.samples_per_cat < 1:
         raise SystemExit("--samples-per-cat must be >= 1")
 
